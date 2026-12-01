@@ -18,6 +18,16 @@ Open [http://localhost:3000](http://localhost:3000) with your browser to see the
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
+## Gemini setup
+
+The Successor Mode chat uses the Gemini API. Create an API key in [Google AI Studio](https://aistudio.google.com/app/apikey), then add it to `.env.local` in the project root:
+
+```env
+GEMINI_API_KEY=your_api_key
+```
+
+Restart the development server after adding the key. Keep it in this server-only environment variable; do not use a `NEXT_PUBLIC_` prefix or commit `.env.local`. The repository information shown by this demo is sample data and is not sent to Gemini unless you include it in a chat message.
+
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
 ## Learn More
