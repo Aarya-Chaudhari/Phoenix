@@ -1,97 +1,106 @@
 # Phoenix
 
-Phoenix is a software-continuity dashboard concept for exploring engineering knowledge, architecture, handover risk, and onboarding. It includes a Gemini-powered chat in Successor Mode.
+Phoenix is a software-continuity dashboard for exploring a repository’s metadata, source tree, technologies, commit history, contributors, and onboarding context.
 
-> **Demo status:** Repository names, contributors, architecture, metrics, and reports are sample data. Phoenix does not currently authenticate with GitHub, inspect a live repository, or persist the settings toggles. The Gemini chat answers based on the conversation; it does not automatically receive the sample dashboard data or read project files.
+> **Current analysis boundary:** Repository Explorer and its Markdown report use data fetched from the selected GitHub repository. Architecture relationships, maintenance-risk scores, departure impact, knowledge concentration, and repository-grounded Gemini answers are not implemented; those views are clearly marked as awaiting analysis. Phoenix does not fabricate those results.
 
 ## Features
 
-- **Overview:** Sample continuity metrics, risk list, architecture preview, decisions, knowledge gaps, and contribution chart.
-- **Repository Explorer:** Sample repository structure and activity.
-- **Engineering Archaeologist:** Demo investigation timeline and sample evidence.
-- **Knowledge Graph:** Search and filter sample architecture nodes, highlight critical paths, and export the visible graph as JSON.
-- **Departure Simulator:** Select a sample developer and scope to view illustrative handover risk.
-- **Successor Mode:** Chat with Gemini and view a sample onboarding roadmap.
-- **Reports:** Print the dashboard or download illustrative Markdown reports.
-- **Settings:** Check whether a Gemini API key is configured and adjust demo-only analysis toggles.
+- **Accounts:** Supabase email/password sign-up and sign-in, server-validated sessions, protected dashboard routes, and logout.
+- **GitHub connection:** Link and disconnect GitHub, display the connected username, and browse repositories the account can access. GitHub credentials stay server-side and are encrypted at rest.
+- **Repository input:** Enter a public GitHub URL without connecting GitHub, or select an accessible repository from a connected account. Private repositories require an authorized GitHub connection.
+- **Repository crawl:** Fetch repository metadata, languages, relevant file paths and bounded source/config excerpts, recent commits, contributors, and branches. Large results are capped and marked partial when a limit, truncation, or inaccessible file is encountered.
+- **Ingestion status:** With the database migrations applied, jobs run through a durable Postgres queue with progress stages, worker recovery, transient retries, deduplication, and manual retry.
+- **Repository Explorer:** View selected-repository metadata, file paths, commit activity, contributors, and detected languages.
+- **Repository report:** Download a Markdown report based on the selected repository’s fetched data.
+- **Future analysis views:** Overview, Archaeologist, Knowledge Graph, Departure Simulator, and Successor Mode identify which results still await implementation. Gemini chat is not yet grounded in repository data.
 
 ## Requirements
 
-- Node.js 20.9 or later
+- Node.js 24 or later. Development is pinned to Node 24.11.1 in `.nvmrc` and `.node-version`.
 - npm
-- A Gemini API key for Successor Mode
+- A Supabase project for accounts and durable ingestion
+- A GitHub OAuth app configured as a Supabase Auth provider
+- A Gemini API key only if using the standalone Successor Mode chat
 
 ## Run locally
 
-From the project root:
+From the `Phoenix/` application directory:
 
 ```powershell
+nvm use 24.11.1
 npm install
 npm run dev
 ```
 
-Open the URL printed by Next.js, usually [http://localhost:3000](http://localhost:3000).
+The development command starts Next.js and the ingestion worker together. Open the local URL printed by Next.js. If a Phoenix server is already running, stop it with **Ctrl+C** and restart it to load the current scripts and environment.
 
-If port 3000 is already serving Phoenix, reuse that page rather than starting another dev server. To restart the existing server, press **Ctrl+C** in the terminal running it, then run `npm run dev` once.
+## Configure Supabase and GitHub
 
-## Configure Gemini
+1. Copy `.env.example` to `.env.local` in this application directory.
+2. Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and the server-only `SUPABASE_SERVICE_ROLE_KEY` from Supabase Project Settings → API.
+3. Set `GITHUB_OAUTH_CLIENT_ID` and `GITHUB_OAUTH_CLIENT_SECRET`. In Supabase Authentication → Providers, enable Email and GitHub. In the GitHub OAuth app, set its callback URL to the Supabase provider callback shown in Supabase’s GitHub provider settings. Add `http://localhost:3000/auth/callback` to Supabase’s allowed redirect URLs. For deployment, configure the deployed callback and set `NEXT_PUBLIC_SITE_URL` to the app’s canonical origin.
+4. Set `GITHUB_TOKEN_ENCRYPTION_KEY` to a base64-encoded 32-byte random key. Keep it and the service-role key server-side; never use a `NEXT_PUBLIC_` prefix for secrets.
+5. In Supabase SQL Editor, run these migration files in order:
+   - `supabase/migrations/202612020001_phase1.sql`
+   - `supabase/migrations/202612030001_ingestion_jobs.sql`
+6. Restart Phoenix. The worker should connect to the queue and claim pending jobs.
 
-1. Create a key in [Google AI Studio](https://aistudio.google.com/app/apikey).
-2. In the project root, create or edit `.env.local` and add:
+The GitHub OAuth flow uses Supabase’s PKCE callback handling. Phoenix stores the provider credential encrypted using AES-256-GCM, then removes it from the Supabase browser session before redirecting back to the app.
 
-   ```env
-   GEMINI_API_KEY=your_api_key
-   ```
+The current GitHub OAuth provider requests `read:user repo` because GitHub OAuth Apps do not offer a read-only private-repository scope. Phoenix only calls read endpoints, but the issued classic OAuth grant is broader than read-only. A deployment requiring least-privilege GitHub permissions should use a GitHub App with read-only Contents and Metadata permissions.
 
-3. Restart the Next.js dev server so it reloads the environment.
-4. Open **Successor Mode** and send a message.
+## Prototype fallback and durable ingestion
 
-The key is read by the server-side route at `src/app/api/gemini/route.ts`. Keep it server-side: do not rename it to `NEXT_PUBLIC_GEMINI_API_KEY`, put it in client-side code, or commit `.env.local`. This repository's `.gitignore` excludes `.env*` files from Git.
+If the `ingestion_jobs` table is not present, Phoenix falls back to a synchronous crawl so a public repository can still be tried in the local prototype. The fetched data drives the current session’s Repository Explorer, Overview, and Markdown report, but this fallback does not persist the result or provide durable progress. Private-repository fallback requires a valid connected GitHub credential.
 
-Phoenix currently calls the Gemini `gemini-3.8-flash` model. Chat messages are sent to Google to generate a response. Repository files and the dashboard's sample data are not uploaded automatically.
+Applying both migrations enables the durable path. `npm run dev` starts a worker that claims jobs using `claim_ingestion_job` with row locking, updates persisted progress, retries transient failures with exponential backoff, and recovers stale processing jobs. In production, run `npm run start` for the web app and `npm run worker` as a separately supervised long-running process. Both processes need the Supabase and encryption environment variables.
 
-The Settings page reports whether `GEMINI_API_KEY` is present; that indicator does **not** validate the key or confirm Gemini is available.
+## Crawl limits
 
-### Gemini troubleshooting
+Defaults can be adjusted in `.env.local`:
 
-- **503 / temporarily unavailable:** Google Gemini was unavailable after Phoenix's retry. Wait briefly and try again. This alone does not mean the key is wrong.
-- **Key or permission error:** Check that the key is valid, enabled for the Gemini API, and has no incompatible restrictions.
-- **429 / quota:** Check the API project's quota and billing limits in Google AI Studio.
-- **Model unavailable:** Check that the selected model is available to the API key and API version.
-- **No key configured:** Confirm the variable is exactly `GEMINI_API_KEY` in the root `.env.local`, then restart the dev server.
-- **React Flow console warning:** A node/edge configuration warning is separate from the Gemini request and does not cause a Gemini HTTP error.
-
-Never paste an API key into an issue, chat, screenshot, or source file. If a key has been exposed, revoke it and create a replacement.
-
-## Useful commands
-
-```powershell
-npm run dev          # Start the development server
-npm run lint         # Run ESLint
-npx tsc --noEmit     # Type-check without emitting files
-npm run build        # Create a production build
-npm run start        # Serve the production build
+```env
+PHOENIX_MAX_API_PAGES=10
+PHOENIX_MAX_FILES=500
+PHOENIX_MAX_SOURCE_FILES=100
 ```
 
-For production, set `GEMINI_API_KEY` as a server-side environment variable in the hosting provider, build with `npm run build`, and run `npm run start`. Do not expose the key as a public build variable.
+Each API page contains up to 100 records. Relevant file paths are capped at 500 by default; source/config content downloads are capped at 100 files, with a 150 KB per-file limit. Tree truncation, page limits, and inaccessible files are reported as partial results. GitHub rate-limit responses include reset guidance and retry as transient job failures.
+
+## Gemini setup
+
+Set `GEMINI_API_KEY` in `.env.local` for the standalone Successor Mode chat. The key is read only by `src/app/api/gemini/route.ts`. Chat is not yet connected to repository crawl results.
+
+## Commands and verification
+
+```powershell
+npm run dev          # Start web app and ingestion worker
+npm run worker       # Start only the durable ingestion worker
+npm run lint         # Run ESLint
+npx tsc --noEmit     # Type-check
+npm test             # Run automated unit tests
+npm run build        # Build production app
+npm run start        # Start production web app
+```
+
+Automated tests cover URL validation, token encryption, pagination, rate-limit classification, public/private request behavior with mocked GitHub responses, and large/truncated trees. Live Supabase persistence/RLS and real private-repository permissions require configured external services and must be verified in the target Supabase/GitHub projects.
+
+## Security notes
+
+- Never commit `.env.local`, paste secrets into chat, or expose server-only keys to browser code.
+- Supabase RLS scopes stored repositories and jobs to their owner. Anonymous public prototype jobs use an unguessable status token; that token only permits reading/retrying its own job and is not a GitHub credential.
+- Disconnecting GitHub revokes the OAuth grant before removing Phoenix’s encrypted credential.
+- Revoke and replace any credential that may have been exposed.
 
 ## Project layout
 
 ```text
-src/
-  app/
-    api/gemini/route.ts  Gemini server-side API handler
-    globals.css          Dashboard styles
-    layout.tsx           Root document and metadata
-    page.tsx             Dashboard views and interactions
+src/app/api/             Auth, GitHub, repository, and Gemini routes
+src/app/auth/            Sign-in page and OAuth callback
+src/lib/github.ts        GitHub API, pagination, and repository crawler
+src/lib/crypto.ts        GitHub token encryption
+src/workers/ingestion.ts Durable queue worker
+supabase/migrations/     Database schema, RLS, and queue claim function
+tests/                   Automated tests
 ```
-
-## Technology
-
-- Next.js App Router and React
-- TypeScript
-- Tailwind CSS
-- React Flow for architecture diagrams
-- Recharts for dashboard charts
-- Lucide React for icons
-- Google Gemini API for Successor Mode chat

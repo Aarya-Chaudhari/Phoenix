@@ -6,12 +6,16 @@
     "node": ">=24.x"
   },
   "scripts": {
-    "dev": "next dev",
+    "dev": "concurrently -k -n web,worker \"next dev\" \"tsx src/workers/ingestion.ts\"",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node tests/github.test.mjs",
+    "worker": "tsx src/workers/ingestion.ts"
   },
   "dependencies": {
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "2.120.0",
     "framer-motion": "^14.14.0",
     "lucide-react": "^1.85.0",
     "next": "16.4.6",
@@ -25,9 +29,11 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "concurrently": "^10.1.0",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "tailwindcss": "4.3.3",
+    "tsx": "^4.23.15",
     "typescript": "^5"
   }
 }

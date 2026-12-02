@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   Archive,
@@ -65,6 +65,14 @@ type View =
 
 type ChatMessage = { role: "user" | "assistant"; text: string };
 type Notify = (message: string) => void;
+type RepositoryData = { metadata: { full_name: string; description: string | null; default_branch: string; stargazers_count: number; forks_count: number; open_issues_count: number; private: boolean; language: string | null; html_url?:string; created_at?:string; updated_at?:string; license?:{name:string}|null }; languages: Record<string, number>; files: Array<{path:string;size?:number}>; commits: Array<{sha:string;message:string;author:string;githubLogin?:string|null;committedAt?:string|null}>; contributors: Array<{login:string;contributions:number;avatar_url?:string;html_url?:string}>; branches?:Array<{name:string;protected:boolean}>; partial?:boolean; partialReasons?:string[]; treeTruncated?:boolean };
+function storeRepositoryData(data: RepositoryData) {
+  const summary = { metadata:data.metadata,languages:data.languages,files:data.files.map(({path,size})=>({path,size})),commits:data.commits,contributors:data.contributors,branches:data.branches,partial:data.partial,partialReasons:data.partialReasons,treeTruncated:data.treeTruncated };
+  try { sessionStorage.setItem("phoenix:repository", JSON.stringify(summary)); } catch { sessionStorage.removeItem("phoenix:repository"); }
+}
+function getStoredRepositoryData(): RepositoryData | null {
+  try { const value=sessionStorage.getItem("phoenix:repository");return value?JSON.parse(value) as RepositoryData:null; } catch { return null; }
+}
 
 function downloadTextFile(filename: string, content: string, type = "text/plain") {
   const blob = new Blob([content], { type });
@@ -141,8 +149,8 @@ function Sidebar({ view, setView, collapsed, setCollapsed, geminiConfigured }: {
         })}
       </nav>
       <div className="sidebar-status">
-        <div className="status-row"><div className="mini-avatar">AK</div><div className={!collapsed ? "status-copy" : "status-copy hidden"}><strong>Alex Kim</strong><span>Engineering lead</span></div></div>
-        <div className="connection"><span className="online-dot" /><span className={!collapsed ? "" : "hidden"}>GitHub connected</span></div>
+        <div className="status-row"><div className="mini-avatar">P</div><div className={!collapsed ? "status-copy" : "status-copy hidden"}><strong>Phoenix account</strong><span>Signed in</span></div></div>
+        <div className="connection"><Link2 size={12} /><span className={!collapsed ? "" : "hidden"}>GitHub status in Explorer</span></div>
         <div className="connection"><Sparkles size={12} /><span className={!collapsed ? "" : "hidden"}>{geminiConfigured === null ? "Checking Gemini" : geminiConfigured ? "Gemini key configured" : "Gemini key missing"}</span></div>
       </div>
     </aside>
@@ -154,14 +162,13 @@ function Topbar({ setView, notify }: { setView: (v: View) => void; notify: Notif
     <header className="topbar">
       <button className="project-select" onClick={() => setView("Repository Explorer")}>
         <div className="project-icon"><Hexagon size={16} /></div>
-        <div><span>acme/platform-core</span><small><GitBranch size={11} /> main</small></div>
+        <div><span>Repositories</span><small><GitBranch size={11} /> Select a repository</small></div>
         <ChevronDown size={14} />
       </button>
       <div className="topbar-right">
-        <div className="analysis-status"><span className="pulse-dot" /> Analysis complete</div>
-        <span className="last-run">12 min ago</span>
-        <button className="icon-btn" onClick={() => notify("No new notifications. This dashboard currently shows sample repository data.")} aria-label="Notifications"><Bell size={16} /></button>
-        <button className="avatar" onClick={() => setView("Settings")} aria-label="Open settings">AK</button>
+        <div className="analysis-status"><span className="pulse-dot" /> Repository status</div>
+        <button className="avatar" onClick={() => setView("Settings")} aria-label="Open settings">⚙</button>
+        <button className="secondary-btn" onClick={async()=>{const response=await fetch("/api/auth",{method:"DELETE"});if(response.ok)window.location.href="/auth";else notify("Could not sign out. Try again.");}}>Sign out</button>
       </div>
     </header>
   );
@@ -180,7 +187,12 @@ function PageHeading({ eyebrow, title, action }: { eyebrow: string; title: strin
   );
 }
 
-function Overview({ setView, notify }: { setView: (v: View) => void; notify: Notify }) {
+function AwaitingAnalysis({ repository, title, detail }: { repository:RepositoryData;title:string;detail:string }) {
+  return <><PageHeading eyebrow="REPOSITORY CONNECTED" title={title}/><Card><div className="card-label">{repository.metadata.full_name}</div><p>{detail}</p><p>Phase 1 fetched {repository.files.length} relevant file paths, {repository.commits.length} commits and {repository.contributors.length} contributors. This view does not invent architecture or risk results.</p><p>{repository.partial?`Crawl is partial: ${repository.partialReasons?.join(" ")??"Configured limits were reached."}`:"No crawl truncation was reported."}</p></Card></>;
+}
+
+function Overview({ setView, notify, repository }: { setView: (v: View) => void; notify: Notify; repository:RepositoryData|null }) {
+  if(repository)return <><PageHeading eyebrow="LIVE REPOSITORY" title={repository.metadata.full_name} action={<button className="primary-btn" onClick={()=>setView("Repository Explorer")}>Open repository <ChevronRight size={14}/></button>}/><div className="demo-banner"><Radio size={14}/><strong>REPOSITORY DATA</strong><span>{repository.partial?"Crawl is partial; limits and reasons are shown in Reports.":"Metadata, file paths, commit history and contributors loaded from GitHub."}</span></div><div className="overview-grid live-overview-grid"><Card><div className="card-label">REPOSITORY</div><h3>{repository.metadata.description||repository.metadata.full_name}</h3><p>{repository.metadata.private?"Private":"Public"} · default branch {repository.metadata.default_branch}</p><div className="detail-stat"><span>Stars</span><strong>{repository.metadata.stargazers_count}</strong></div><div className="detail-stat"><span>Forks</span><strong>{repository.metadata.forks_count}</strong></div><div className="detail-stat"><span>Open issues</span><strong>{repository.metadata.open_issues_count}</strong></div></Card><Card><div className="card-label">DETECTED LANGUAGES</div>{Object.entries(repository.languages).map(([language,bytes])=><div className="detail-stat" key={language}><span>{language}</span><strong>{bytes.toLocaleString()} bytes</strong></div>)}</Card><Card><div className="card-label">CRAWL RESULTS</div><div className="detail-stat"><span>Relevant paths</span><strong>{repository.files.length}</strong></div><div className="detail-stat"><span>Commits fetched</span><strong>{repository.commits.length}</strong></div><div className="detail-stat"><span>Contributors fetched</span><strong>{repository.contributors.length}</strong></div>{repository.partial&&<p>Partial crawl. See Reports.</p>}</Card><Card><div className="card-label">FUTURE ANALYSIS</div><p>Architecture relationships, maintenance risks, and continuity scores are awaiting evidence analysis. No scores are inferred from metadata alone.</p><button className="primary-btn" onClick={()=>setView("Reports")}>Generate repository report</button></Card></div></>;
   const distribution = [
     { name: "Maya", value: 38 },
     { name: "Alex", value: 27 },
@@ -250,8 +262,9 @@ function Overview({ setView, notify }: { setView: (v: View) => void; notify: Not
   );
 }
 
-function Archaeologist({ notify }: { notify: Notify }) {
+function Archaeologist({ notify, repository }: { notify: Notify; repository:RepositoryData|null }) {
   const [running, setRunning] = useState(false);
+  if(repository)return <AwaitingAnalysis repository={repository} title="Engineering archaeology" detail="Git history is available in Repository Explorer; reconstructing decisions from commits is not implemented yet."/>;
   const stages = [
     ["Connecting to GitHub", "completed", "Repository connected"],
     ["Fetching repository metadata", "completed", "126 API requests"],
@@ -276,7 +289,7 @@ function Archaeologist({ notify }: { notify: Notify }) {
   );
 }
 
-function KnowledgeGraph({ notify }: { notify: Notify }) {
+function KnowledgeGraph({ notify, repository }: { notify: Notify; repository:RepositoryData|null }) {
   const [search, setSearch] = useState("");
   const [hideInfrastructure, setHideInfrastructure] = useState(false);
   const [criticalPaths, setCriticalPaths] = useState(false);
@@ -301,6 +314,7 @@ function KnowledgeGraph({ notify }: { notify: Notify }) {
     );
     notify("Filtered graph exported as JSON.");
   };
+  if(repository)return <AwaitingAnalysis repository={repository} title="Knowledge graph" detail="The crawler has file paths and technology signals. Import relationships and architecture edges have not been analyzed yet."/>;
   return (
     <>
       <PageHeading eyebrow="ENGINEERING KNOWLEDGE GRAPH" title="Explore architecture relationships" action={<button className="secondary-btn" onClick={exportGraph}><Download size={15} /> Export graph</button>} />
@@ -319,10 +333,11 @@ function KnowledgeGraph({ notify }: { notify: Notify }) {
   );
 }
 
-function Departure({ notify }: { notify: Notify }) {
+function Departure({ notify, repository }: { notify: Notify; repository:RepositoryData|null }) {
   const [developer, setDeveloper] = useState("Maya Chen");
   const [scope, setScope] = useState("Entire repository");
   const [simulationRun, setSimulationRun] = useState(false);
+  if(repository)return <AwaitingAnalysis repository={repository} title="Departure simulator" detail="Contributor counts are available, but ownership risk and departure impact are not calculated from this repository."/>;
   return (
     <>
       <PageHeading eyebrow="DEVELOPER DEPARTURE SIMULATOR" title="What happens if a key developer leaves?" action={<button className="primary-btn" onClick={() => { setSimulationRun(true); notify("Sample departure simulation complete. The displayed assessment uses demo data."); }}><Play size={15} /> Run simulation</button>} />
@@ -337,12 +352,13 @@ function Departure({ notify }: { notify: Notify }) {
   );
 }
 
-function Successor({ geminiConfigured, notify }: { geminiConfigured: boolean | null; notify: Notify }) {
+function Successor({ geminiConfigured, notify, repository }: { geminiConfigured: boolean | null; notify: Notify; repository:RepositoryData|null }) {
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([{ role: "assistant", text: "Ask me a question and Gemini will respond. This demo uses sample repository data, not a live repository connection." }]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [testStarted, setTestStarted] = useState(false);
+  if(repository)return <AwaitingAnalysis repository={repository} title="Successor mode" detail="The current chat is not grounded in the selected repository yet. Repository-aware assistant answers are awaiting a later analysis phase."/>;
   const ask = async () => {
     const prompt = question.trim();
     if (!prompt || loading) return;
@@ -382,7 +398,8 @@ function Successor({ geminiConfigured, notify }: { geminiConfigured: boolean | n
   );
 }
 
-function Reports({ notify }: { notify: Notify }) {
+function Reports({ notify, repository }: { notify: Notify; repository:RepositoryData|null }) {
+  if(repository){const report=`# Repository report: ${repository.metadata.full_name}\n\n${repository.metadata.description??"No description supplied."}\n\n- URL: ${repository.metadata.html_url??"GitHub repository"}\n- Visibility: ${repository.metadata.private?"Private":"Public"}\n- Default branch: ${repository.metadata.default_branch}\n- Stars: ${repository.metadata.stargazers_count}\n- Forks: ${repository.metadata.forks_count}\n- Open issues: ${repository.metadata.open_issues_count}\n- Primary language: ${repository.metadata.language??"Not reported"}\n\n## Languages\n${Object.entries(repository.languages).map(([name,bytes])=>`- ${name}: ${bytes.toLocaleString()} bytes`).join("\n")||"No language data returned."}\n\n## Repository structure\n${repository.files.map(file=>`- ${file.path} (${file.size??"unknown"} bytes)`).join("\n")||"No relevant source files returned."}\n\n## Recent commits\n${repository.commits.map(commit=>`- ${commit.sha.slice(0,7)} ${commit.message.split("\n")[0]} — ${commit.author}${commit.committedAt?` (${commit.committedAt})`:""}`).join("\n")||"No commit data returned."}\n\n## Contributors\n${repository.contributors.map(person=>`- ${person.login}: ${person.contributions} contributions`).join("\n")||"No contributor data returned."}\n\n## Crawl coverage\n${repository.partial?`Partial results. ${repository.partialReasons?.join(" ")??"Some repository data exceeded crawl limits."}`:"No crawl truncation was reported."}\n\nArchitecture relationships and risk scores are not part of this report because those analysis phases are not implemented.`;return <><PageHeading eyebrow="REPOSITORY REPORT" title={repository.metadata.full_name} action={<button className="primary-btn" onClick={()=>{downloadTextFile(`${repository.metadata.full_name.replace(/[^a-z0-9]+/gi,"-")}-report.md`,report,"text/markdown");notify("Repository report downloaded.");}}><Download size={15}/> Download Markdown</button>}/><Card><div className="card-label">REPORT CONTENT</div><p>This report is built from the selected repository’s GitHub metadata, crawl results, commits and contributors.</p><p>{repository.files.length} paths · {repository.commits.length} commits · {repository.contributors.length} contributors · {Object.keys(repository.languages).join(", ")||"language details unavailable"}</p>{repository.partial&&<p>Partial crawl: {repository.partialReasons?.join(" ")}</p>}<button className="secondary-btn" onClick={()=>window.print()}>Print report</button></Card></>;}
   const reports = [
     ["Repository architecture", "Updated 12 min ago", "PDF, JSON, Markdown"],
     ["Engineering archaeology", "Updated 12 min ago", "PDF, JSON, Markdown"],
@@ -397,12 +414,35 @@ function Reports({ notify }: { notify: Notify }) {
   );
 }
 
-function RepositoryExplorer({ notify }: { notify: Notify }) {
+function RepositoryExplorer({ notify, onRepositoryData }: { notify: Notify; onRepositoryData:(data:RepositoryData)=>void }) {
+  const [repositoryUrl, setRepositoryUrl] = useState("");
+  const [repositoryResult, setRepositoryResult] = useState<{ data?: RepositoryData; error?: string; warning?:string } | null>(null);
+  const [ingesting, setIngesting] = useState(false);
+  const [ingestionJob, setIngestionJob] = useState<{id:string;status:string;stage:string;progress:number;details?:Record<string,unknown>;error?:string;attempts?:number;max_attempts?:number}|null>(null);
+  const [jobAccessToken, setJobAccessToken] = useState("");
+  const [savedRepositories, setSavedRepositories] = useState<Array<{id:string;full_name:string;url:string;is_private:boolean;default_branch:string}>>([]);
+  const [accessibleRepositories, setAccessibleRepositories] = useState<Array<{id:number;full_name:string;html_url:string;private:boolean;default_branch:string}>>([]);
+  const [githubRepoListPartial, setGithubRepoListPartial] = useState(false);
+  const [githubLogin, setGithubLogin] = useState("");
+  const loadJob = useCallback(async (id:string, token:string) => { const response=await fetch(`/api/repositories/jobs/${id}`,{headers:token?{"x-ingestion-token":token}:{}});if(!response.ok)return;const body=await response.json();const job=body.job as typeof ingestionJob;if(!job)return;setIngestionJob(job);if(job.status==="completed"&&job.details?.metadata){const data=job.details as unknown as RepositoryData;setRepositoryResult({data});storeRepositoryData(data);onRepositoryData(data);sessionStorage.removeItem("phoenix:job");sessionStorage.removeItem("phoenix:job-token");} },[onRepositoryData]);
+  useEffect(() => { let active=true; async function bootstrap(){const stored=getStoredRepositoryData();if(stored)setRepositoryResult({data:stored});const [repositories,github]=await Promise.all([fetch("/api/repositories").then(r=>r.ok?r.json():null).catch(()=>null),fetch("/api/github/repositories").then(r=>r.ok?r.json():null).catch(()=>null)]);if(!active)return;if(repositories?.repositories)setSavedRepositories(repositories.repositories);if(github?.login)setGithubLogin(github.login);if(github?.repositories)setAccessibleRepositories(github.repositories);setGithubRepoListPartial(github?.partial===true);const savedId=sessionStorage.getItem("phoenix:job");const savedToken=sessionStorage.getItem("phoenix:job-token")??"";if(savedId){setJobAccessToken(savedToken);await loadJob(savedId,savedToken);}else{const jobs=await fetch("/api/repositories/jobs").then(r=>r.ok?r.json():null).catch(()=>null);const latest=jobs?.jobs?.find((item:{status:string})=>item.status==="pending"||item.status==="processing"||item.status==="failed");if(active&&latest){sessionStorage.setItem("phoenix:job",latest.id);setIngestionJob(latest);}}}void bootstrap();return()=>{active=false;};},[loadJob]);
+  const activeJobId=ingestionJob&&(ingestionJob.status==="pending"||ingestionJob.status==="processing")?ingestionJob.id:null;
+  useEffect(()=>{if(!activeJobId)return;const timer=window.setInterval(()=>void loadJob(activeJobId,jobAccessToken),1500);return()=>window.clearInterval(timer);},[activeJobId,jobAccessToken,loadJob]);
+  const ingest = async (event: React.FormEvent) => {
+    event.preventDefault(); setIngesting(true); setRepositoryResult(null);
+    try { const response = await fetch("/api/repositories", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: repositoryUrl }) }); const data = await response.json(); if(!response.ok)throw new Error(data.error??"Could not queue ingestion.");if(data.prototypeMode&&data.data){setRepositoryResult({data:data.data,warning:data.warning});storeRepositoryData(data.data);onRepositoryData(data.data);setIngestionJob(null);notify(`Crawled ${data.data.metadata.full_name}. Reports now use its repository data.`);return;}setJobAccessToken(data.accessToken??"");setIngestionJob({...data.job,details:{}});sessionStorage.setItem("phoenix:job",data.job.id);if(data.accessToken)sessionStorage.setItem("phoenix:job-token",data.accessToken);notify(data.deduplicated?"An ingestion for this repository is already running.":"Repository ingestion queued."); }
+    catch (error) { setRepositoryResult({ error: error instanceof Error?error.message:"Could not reach Phoenix. Try again." }); } finally { setIngesting(false); }
+  };
+  const retryJob=async()=>{if(!ingestionJob)return;const response=await fetch(`/api/repositories/jobs/${ingestionJob.id}`,{method:"POST",headers:jobAccessToken?{"x-ingestion-token":jobAccessToken}:{}});const body=await response.json();if(!response.ok){notify(body.error??"Retry could not be queued.");return;}setRepositoryResult(null);setIngestionJob(body.job);notify("Ingestion retry queued.");};
   return (
     <>
-      <PageHeading eyebrow="REPOSITORY EXPLORER" title="acme/platform-core" action={<button className="primary-btn" onClick={() => notify("Live GitHub sync is not configured. This repository view is sample data.")}><RefreshCw size={15} /> Resync repository</button>} />
-      <Card className="repo-card"><div className="repo-head"><div className="repo-icon"><Link2 size={20} /></div><div><h3>acme/platform-core</h3><p>Core commerce platform API and background processing services</p></div><span className="success-badge"><span /> Connected</span></div><div className="repo-stats"><div><span>Primary language</span><strong>TypeScript</strong></div><div><span>Branch</span><strong>main</strong></div><div><span>Stars</span><strong>1,284</strong></div><div><span>Contributors</span><strong>24</strong></div><div><span>Latest commit</span><strong>8f31ac2</strong></div></div></Card>
-      <div className="explorer-grid"><Card><div className="card-label">PROJECT STRUCTURE</div><div className="file-tree"><div><ChevronDown size={13} /> <strong>src</strong></div><div className="indent"><ChevronDown size={13} /> auth <span>12 files</span></div><div className="indent"><ChevronRight size={13} /> payments <span>18 files</span></div><div className="indent"><ChevronRight size={13} /> workers <span>9 files</span></div><div><ChevronRight size={13} /> <strong>tests</strong> <span>31 files</span></div><div><Code2 size={13} /> package.json</div></div></Card><Card><div className="card-label">RECENT ACTIVITY</div><div className="activity-row"><GitBranch size={14} /><div><strong>Improve session refresh handling</strong><span>Maya Chen · 2 hours ago</span></div></div><div className="activity-row"><GitBranch size={14} /><div><strong>Fix reconciliation dead letter queue</strong><span>Jordan Lee · yesterday</span></div></div><div className="activity-row"><GitBranch size={14} /><div><strong>Add payment idempotency tests</strong><span>Alex Kim · 3 days ago</span></div></div></Card></div>
+      <PageHeading eyebrow="REPOSITORY EXPLORER" title={repositoryResult?.data?.metadata.full_name ?? "Add a repository"} action={githubLogin ? <button className="secondary-btn" onClick={async()=>{const r=await fetch("/api/github/connect",{method:"DELETE"});if(r.ok){setGithubLogin("");notify("GitHub disconnected.");}else notify((await r.json()).error);}}>Disconnect @{githubLogin}</button> : <a className="primary-btn" href="/api/github/connect"><Link2 size={15}/> Connect GitHub</a>} />
+      {savedRepositories.length > 0 && <Card><div className="card-label">YOUR SAVED REPOSITORIES</div>{savedRepositories.map(item=><button key={item.id} onClick={()=>{setRepositoryUrl(item.url);}} style={{display:"block",padding:8,color:"#e9d5ff",background:"transparent",border:0,cursor:"pointer"}}>{item.full_name} · {item.is_private?"Private":"Public"} · {item.default_branch}</button>)}</Card>}
+      {accessibleRepositories.length > 0 && <Card><div className="card-label">GITHUB REPOSITORIES · @{githubLogin}</div>{githubRepoListPartial&&<p>Showing the first configured pages. Some repositories may not be listed.</p>}{accessibleRepositories.map(item=><button key={item.id} onClick={()=>setRepositoryUrl(item.html_url)} style={{display:"block",padding:8,color:"#e9d5ff",background:"transparent",border:0,cursor:"pointer"}}>{item.full_name} · {item.private?"Private":"Public"} · {item.default_branch}</button>)}</Card>}
+      <Card><div className="card-label">ANALYZE A GITHUB REPOSITORY</div><form className="repository-submit" onSubmit={ingest} style={{display:"flex",gap:10,marginTop:12}}><input className="repository-url-input" aria-label="GitHub repository URL" type="url" required placeholder="https://github.com/owner/repository" value={repositoryUrl} onChange={e=>setRepositoryUrl(e.target.value)} style={{flex:1,minWidth:0,padding:"11px 14px",borderRadius:8,border:"1px solid #453a4d",background:"#151119",color:"white"}}/><button className="primary-btn" disabled={ingesting}>{ingesting ? "Fetching repository…" : "Analyze"}</button></form>{ingesting&&<p role="status">Reading repository metadata, crawling file paths, fetching source/config files and retrieving Git history…</p>}{repositoryResult?.error && <p role="alert" style={{color:"#fda4af"}}>{repositoryResult.error}</p>}{repositoryResult?.warning&&<p>{repositoryResult.warning}</p>}{repositoryResult?.data && <div style={{marginTop:16}}><strong>{repositoryResult.data.metadata.full_name}</strong><p>{repositoryResult.data.metadata.description || "No description"} · {repositoryResult.data.metadata.private ? "Private" : "Public"} · {repositoryResult.data.metadata.default_branch}</p><p>{repositoryResult.data.files.length} source/config files indexed · {repositoryResult.data.commits.length} recent commits · {repositoryResult.data.contributors.length} contributors</p><p>Languages: {Object.keys(repositoryResult.data.languages).join(", ") || "Not detected"}</p><details><summary>Repository file paths</summary>{repositoryResult.data.files.slice(0,50).map(file=><div key={file.path}>{file.path} · {file.size ?? "?"} bytes</div>)}</details></div>}</Card>
+      {ingestionJob && <Card><div className="card-label">INGESTION JOB · {ingestionJob.status.toUpperCase()}</div><p>{ingestionJob.stage.replaceAll("_", " ")} · {ingestionJob.progress}%</p><progress max={100} value={ingestionJob.progress} style={{width:"100%"}}/>{ingestionJob.error && <p role="alert" style={{color:"#fda4af"}}>{ingestionJob.error}</p>}{ingestionJob.details?.partial === true && <p>Partial result: {(ingestionJob.details.partialReasons as string[] | undefined)?.join(" ")}</p>}{ingestionJob.status === "failed" && <button className="primary-btn" onClick={()=>void retryJob()}>Retry ingestion</button>}</Card>}
+      {repositoryResult?.data && <Card className="repo-card"><div className="repo-head"><div className="repo-icon"><Link2 size={20} /></div><div><h3>{repositoryResult.data.metadata.full_name}</h3><p>{repositoryResult.data.metadata.description ?? "No description"}</p></div><span className="success-badge"><span /> {repositoryResult.data.metadata.private ? "Private" : "Public"}</span></div><div className="repo-stats"><div><span>Primary language</span><strong>{repositoryResult.data.metadata.language ?? "Unknown"}</strong></div><div><span>Branch</span><strong>{repositoryResult.data.metadata.default_branch}</strong></div><div><span>Stars</span><strong>{repositoryResult.data.metadata.stargazers_count}</strong></div><div><span>Contributors</span><strong>{repositoryResult.data.contributors.length}</strong></div><div><span>Open issues</span><strong>{repositoryResult.data.metadata.open_issues_count}</strong></div></div><p>{repositoryResult.data.metadata.forks_count} forks · {Object.keys(repositoryResult.data.languages).join(", ") || "Languages unavailable"}</p></Card>}
+      {repositoryResult?.data && <div className="explorer-grid"><Card><div className="card-label">REPOSITORY FILES ({repositoryResult.data.files.length})</div><div className="file-tree">{repositoryResult.data.files.slice(0,100).map(file=><div key={file.path}><Code2 size={13}/> {file.path} <span>{file.size ?? 0} bytes</span></div>)}</div></Card><Card><div className="card-label">RECENT COMMITS</div>{repositoryResult.data.commits.slice(0,15).map(commit=><div className="activity-row" key={commit.sha}><GitBranch size={14}/><div><strong>{commit.message.split("\n")[0]}</strong><span>{commit.author} · {commit.sha.slice(0,7)}</span></div></div>)}<div className="card-label">CONTRIBUTORS</div>{repositoryResult.data.contributors.slice(0,15).map(user=><div className="activity-row" key={user.login}><Users size={14}/><div><strong>{user.login}</strong><span>{user.contributions} contributions</span></div></div>)}</Card></div>}
     </>
   );
 }
@@ -420,11 +460,13 @@ function SettingsView({ geminiConfigured, notify }: { geminiConfigured: boolean 
 
 export default function Home() {
   const [view, setView] = useState<View>("Overview");
+  const [activeRepository,setActiveRepository]=useState<RepositoryData|null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
   const [notice, setNotice] = useState("");
 
   const notify: Notify = (message) => setNotice(message);
+  useEffect(()=>{const timer=window.setTimeout(()=>setActiveRepository(getStoredRepositoryData()),0);return()=>window.clearTimeout(timer);},[]);
 
   useEffect(() => {
     if (!notice) return;
@@ -454,13 +496,13 @@ export default function Home() {
       <div className="main-shell">
         <Topbar setView={setView} notify={notify} />
         <main className="workspace">
-          {view === "Overview" && <Overview setView={setView} notify={notify} />}
-          {view === "Repository Explorer" && <RepositoryExplorer notify={notify} />}
-          {view === "Engineering Archaeologist" && <Archaeologist notify={notify} />}
-          {view === "Knowledge Graph" && <KnowledgeGraph notify={notify} />}
-          {view === "Departure Simulator" && <Departure notify={notify} />}
-          {view === "Successor Mode" && <Successor geminiConfigured={geminiConfigured} notify={notify} />}
-          {view === "Reports" && <Reports notify={notify} />}
+          {view === "Overview" && <Overview setView={setView} notify={notify} repository={activeRepository} />}
+          {view === "Repository Explorer" && <RepositoryExplorer notify={notify} onRepositoryData={setActiveRepository} />}
+          {view === "Engineering Archaeologist" && <Archaeologist notify={notify} repository={activeRepository} />}
+          {view === "Knowledge Graph" && <KnowledgeGraph notify={notify} repository={activeRepository} />}
+          {view === "Departure Simulator" && <Departure notify={notify} repository={activeRepository} />}
+          {view === "Successor Mode" && <Successor geminiConfigured={geminiConfigured} notify={notify} repository={activeRepository} />}
+          {view === "Reports" && <Reports notify={notify} repository={activeRepository} />}
           {view === "Settings" && <SettingsView geminiConfigured={geminiConfigured} notify={notify} />}
         </main>
       </div>
