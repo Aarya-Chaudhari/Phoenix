@@ -2,6 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 export async function proxy(request: NextRequest) {
+  if (request.nextUrl.pathname === "/") return NextResponse.next();
   if (request.nextUrl.pathname === "/api/repositories" && request.method === "POST") return NextResponse.next();
   if (request.nextUrl.pathname.startsWith("/api/repositories/jobs/")) return NextResponse.next();
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;

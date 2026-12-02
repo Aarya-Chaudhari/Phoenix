@@ -30,7 +30,7 @@ export async function GET(request: Request) {
           return NextResponse.redirect(new URL("/auth?error=github_connection", origin));
         }
       }
-      return NextResponse.redirect(new URL("/", origin));
+      return NextResponse.redirect(new URL("/dashboard", origin));
     }
   }
   return NextResponse.redirect(new URL("/auth?error=oauth", origin));
